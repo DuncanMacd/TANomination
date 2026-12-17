@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -9,6 +9,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  BOT_PROFILES,
   MIN_HAND_SIZE,
   getDefaultHandSize,
   getMaxHandSize,
@@ -26,6 +27,7 @@ interface TitleMenuProps {
   onCreateRoom: (playerName: string) => void;
   onQuickPlayBots: (playerName: string, botCount: number, handSize: number) => void;
   onJoinRoom: (playerName: string, roomCode: string) => void;
+  onOpenSimulation?: () => void;
 }
 
 const SHOWCASE_CARDS: Card[] = [
@@ -36,6 +38,13 @@ const SHOWCASE_CARDS: Card[] = [
 
 const BOT_COUNT_OPTIONS = [2, 3, 4, 5] as const;
 
+function formatBotNameList(names: string[]): string {
+  if (names.length === 0) return 'the bot roster';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} & ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
+}
+
 export function TitleMenu({
   initialName,
   initialRoomCode,
@@ -45,6 +54,7 @@ export function TitleMenu({
   onCreateRoom,
   onQuickPlayBots,
   onJoinRoom,
+  onOpenSimulation,
 }: TitleMenuProps) {
   const [name, setName] = useState(initialName);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
@@ -52,6 +62,20 @@ export function TitleMenu({
   const [soloSetupOpen, setSoloSetupOpen] = useState(false);
   const [botCount, setBotCount] = useState<2 | 3 | 4 | 5>(3);
   const [soloHandSize, setSoloHandSize] = useState<number>(10);
+  const secretTapTimesRef = useRef<number[]>([]);
+
+  const handleSecretTaTap = () => {
+    if (!onOpenSimulation) return;
+    const now = Date.now();
+    const recent = secretTapTimesRef.current.filter((t) => now - t < 2500);
+    recent.push(now);
+    if (recent.length >= 5) {
+      secretTapTimesRef.current = [];
+      onOpenSimulation();
+    } else {
+      secretTapTimesRef.current = recent;
+    }
+  };
 
   const effectiveName = name.trim() || 'Player';
   const totalPlayers = (botCount + 1) as PlayerCount;
@@ -90,10 +114,13 @@ export function TitleMenu({
             aria-label="TA Nomination"
             className="font-display text-5xl sm:text-6xl lg:text-[4.25rem] font-semibold tracking-tight text-[#FCFBF7] leading-none pt-3"
           >
-            <span className="relative inline-block">
+            <span
+              onClick={handleSecretTaTap}
+              className="relative inline-block select-none"
+            >
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-[0.36em] -left-[0.18em] -rotate-[14deg] font-display text-[0.45em] font-bold tracking-[0.06em] text-[#E5C277] drop-shadow-[0_2px_8px_rgba(3,20,12,0.92)] select-none"
+                className="absolute -top-[0.36em] -left-[0.18em] -rotate-[14deg] font-display text-[0.45em] font-bold tracking-[0.06em] text-[#E5C277] drop-shadow-[0_2px_8px_rgba(3,20,12,0.92)] select-none"
               >
                 TA
               </span>
@@ -114,7 +141,7 @@ export function TitleMenu({
             <span aria-hidden="true">·</span>
             <span>Dealer Bid Rule</span>
             <span aria-hidden="true">·</span>
-            <span>6 Distinct Bot Personalities</span>
+            <span>{BOT_PROFILES.length} Distinct Bot Personalities</span>
           </div>
 
           <button
@@ -167,7 +194,8 @@ export function TitleMenu({
                   Solo vs. Bots
                 </h2>
                 <p className="mt-1 text-xs text-[#A5C4B2] leading-relaxed">
-                  Choose how many opponents to face. Bots are picked randomly from David, Mark, Craig, Duncan, Derek &amp; Dean—excluding your own name.
+                  Choose how many opponents to face. Bots are picked randomly from{' '}
+                  {formatBotNameList(BOT_PROFILES.map((b) => b.name))}—excluding your own name.
                 </p>
 
                 <div className="mt-5">

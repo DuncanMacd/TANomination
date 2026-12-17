@@ -1,3 +1,5 @@
+import { getEnabledBots } from './botTable.ts';
+
 export type Suit = 'spades' | 'hearts' | 'clubs' | 'diamonds';
 
 export type Rank = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
@@ -61,7 +63,7 @@ export interface RoundSummary {
   rows: RoundScoreRow[];
 }
 
-export type BotId = 'david' | 'mark' | 'craig' | 'duncan' | 'derek' | 'dean';
+export type BotId = string;
 
 export interface BotProfile {
   id: BotId;
@@ -69,14 +71,11 @@ export interface BotProfile {
   tagline: string;
 }
 
-export const BOT_PROFILES: BotProfile[] = [
-  { id: 'david', name: 'David', tagline: 'Exact probability · Full memory' },
-  { id: 'mark', name: 'Mark', tagline: 'Low bidder · Full memory' },
-  { id: 'craig', name: 'Craig', tagline: 'High bidder · Short memory' },
-  { id: 'duncan', name: 'Duncan', tagline: 'Adaptive · Short-suits & trump leads' },
-  { id: 'derek', name: 'Derek', tagline: 'Slightly high · Spoiler when busted' },
-  { id: 'dean', name: 'Dean', tagline: 'Slightly low · Steady & sensible' },
-];
+export const BOT_PROFILES: BotProfile[] = getEnabledBots().map((b) => ({
+  id: b.id,
+  name: b.name,
+  tagline: b.tagline,
+}));
 
 export interface PublicSeat {
   seatIndex: number;

@@ -21,9 +21,10 @@ import {
 import {
   choosePersonalityBotBid,
   choosePersonalityBotCard,
-  updateDuncanBias,
+  updateBotAdaptiveBias,
   type VoidObservation,
 } from '../src/shared/botAI.ts';
+import { getBotConfig, getEnabledBots } from '../src/shared/botTable.ts';
 import {
   calculateRoundPoints,
   clampHandSize,
@@ -66,7 +67,7 @@ interface InternalRoom {
   playedCardsThisRound: Card[];
   voidEvents: VoidObservation[];
   voidSeq: number;
-  duncanBias: number;
+  adaptiveBiases: Record<string, number>;
   trickNumber: number;
   trickWinnerSeatIndex: number | null;
   trickWinnerName: string | null;
@@ -80,7 +81,14 @@ interface InternalRoom {
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const ROOM_IDLE_TTL_MS = 1000 * 60 * 45;
-const DUNCAN_INITIAL_BIAS = -0.55;
+
+function createInitialAdaptiveBiases(): Record<string, number> {
+  const biases: Record<string, number> = {};
+  for (const bot of getEnabledBots()) {
+    biases[bot.id] = bot.bidding.adaptive.enabled ? bot.bidding.adaptive.initialBias : 0;
+  }
+  return biases;
+}
 
 function createEmptySeat(seatIndex: number): InternalSeat {
   return {
@@ -145,7 +153,7 @@ export class RoomManager {
   }
 
   /**
-   * Picks a random bot profile from the 6 named bots while excluding:
+   * Picks a random bot profile from the enabled bots in BOT_TABLE while excluding:
    * 1) Bots already seated at this table
    * 2) Any bot whose name matches any seated human player's name (case-insensitive)
    */
@@ -356,7 +364,7 @@ export class RoomManager {
       playedCardsThisRound: [],
       voidEvents: [],
       voidSeq: 0,
-      duncanBias: DUNCAN_INITIAL_BIAS,
+      adaptiveBiases: createInitialAdaptiveBiases(),
       trickNumber: 1,
       trickWinnerSeatIndex: null,
       trickWinnerName: null,
@@ -631,7 +639,7 @@ export class RoomManager {
     room.roundNumber = 1;
     room.dealerIndex = 0;
     room.roundHistory = [];
-    room.duncanBias = DUNCAN_INITIAL_BIAS;
+    room.adaptiveBiases = createInitialAdaptiveBiases();
     for (const s of room.seats) {
       s.totalScore = 0;
       s.lastRoundPoints = null;
@@ -861,9 +869,18 @@ export class RoomManager {
         s.lastRoundPoints = pts;
         s.totalScore += pts;
 
-        // Update Duncan's adaptive bidding bias based on how his hand went
-        if (s.isBot && s.botId === 'duncan') {
-          room.duncanBias = updateDuncanBias(room.duncanBias, bid, s.tricksWon);
+        // Update adaptive bidding bias for any bot with adaptive bidding enabled
+        if (s.isBot && s.botId) {
+          const cfg = getBotConfig(s.botId);
+          if (cfg.bidding.adaptive.enabled) {
+            const prevBias = room.adaptiveBiases[s.botId] ?? cfg.bidding.adaptive.initialBias;
+            room.adaptiveBiases[s.botId] = updateBotAdaptiveBias(
+              s.botId,
+              prevBias,
+              bid,
+              s.tricksWon
+            );
+          }
         }
 
         return {
@@ -906,7 +923,7 @@ export class RoomManager {
     const activeSeat = room.seats[room.activeTurnIndex];
     if (!activeSeat || !activeSeat.isBot) return;
 
-    const botId: BotId = activeSeat.botId ?? 'dean';
+    const botId: BotId = activeSeat.botId ?? getEnabledBots()[0].id;
 
     this.clearTimer(room);
     const delay = 620 + Math.floor(Math.random() * 260);
@@ -920,6 +937,7 @@ export class RoomManager {
           activeSeat.seatIndex,
           room.dealerIndex
         );
+        const cfg = getBotConfig(botId);
         const chosenBid = choosePersonalityBotBid({
           botId,
           seatIndex: activeSeat.seatIndex,
@@ -930,7 +948,7 @@ export class RoomManager {
           playerCount: room.rules.maxPlayers,
           forbiddenBid: forbidden,
           previousBids: bids,
-          adaptiveBias: room.duncanBias,
+          adaptiveBias: room.adaptiveBiases[botId] ?? cfg.bidding.adaptive.initialBias,
         });
         this.applyBid(room, activeSeat.seatIndex, chosenBid);
       } else if (room.phase === 'PLAYING' && room.activeTurnIndex === activeSeat.seatIndex) {

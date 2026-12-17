@@ -7,6 +7,11 @@ import {
   type Suit,
   type TrickPlay,
 } from './gameTypes.ts';
+import {
+  SHARED_BID_WEIGHTS,
+  getBotConfig,
+  type BotConfig,
+} from './botTable.ts';
 import { doesCardBeat, resolveTrickWinner } from './ruleEngine.ts';
 
 export interface VoidObservation {
@@ -24,6 +29,8 @@ export interface BotSeatObservation {
 
 export interface BotBidContext {
   botId: BotId;
+  /** Optional explicit config row (defaults to looking up `botId` in `BOT_TABLE`). */
+  botConfig?: BotConfig;
   seatIndex: number;
   hand: Card[];
   trumpSuit: Suit | null;
@@ -32,12 +39,14 @@ export interface BotBidContext {
   playerCount: PlayerCount;
   forbiddenBid: number | null;
   previousBids: (number | null)[];
-  /** Adaptive bidding bias carried across rounds (used by Duncan). */
+  /** Current adaptive bidding bias for this bot (used when `config.bidding.adaptive.enabled`). */
   adaptiveBias: number;
 }
 
 export interface BotPlayContext {
   botId: BotId;
+  /** Optional explicit config row (defaults to looking up `botId` in `BOT_TABLE`). */
+  botConfig?: BotConfig;
   seatIndex: number;
   hand: Card[];
   legalCardIds: string[];
@@ -110,22 +119,25 @@ function getUnseenCards(
 }
 
 /**
- * Returns the remembered void suits per seat based on each bot's memory model:
- * - David, Mark, Derek, Dean: remember ALL players who failed to follow suit.
- * - Duncan: remembers the last TWO players who became short-suited.
- * - Craig: remembers only the LAST player to become short-suited.
+ * Returns the remembered void suits per seat based on the bot's table-configured memory depth:
+ * - 'all'   -> remembers every player who failed to follow suit.
+ * - number  -> remembers only the last N distinct players who became short-suited.
  */
 export function getRememberedVoids(
   botId: BotId,
-  voidEvents: VoidObservation[]
+  voidEvents: VoidObservation[],
+  botConfig?: BotConfig
 ): Map<number, Set<Suit>> {
   const result = new Map<number, Set<Suit>>();
   if (voidEvents.length === 0) return result;
 
+  const config = botConfig ?? getBotConfig(botId);
+  const voidMemory = config.memory.voidMemory;
   const sorted = [...voidEvents].sort((a, b) => a.seq - b.seq);
 
-  if (botId === 'craig' || botId === 'duncan') {
-    const limit = botId === 'craig' ? 1 : 2;
+  if (typeof voidMemory === 'number') {
+    const limit = Math.max(0, Math.floor(voidMemory));
+    if (limit === 0) return result;
     const recentPlayers: number[] = [];
     for (let i = sorted.length - 1; i >= 0; i--) {
       const seat = sorted[i].seatIndex;
@@ -144,7 +156,6 @@ export function getRememberedVoids(
     return result;
   }
 
-  // David, Mark, Derek, Dean remember every player who failed to follow suit
   for (const ev of sorted) {
     if (!result.has(ev.seatIndex)) result.set(ev.seatIndex, new Set());
     result.get(ev.seatIndex)!.add(ev.suit);
@@ -423,6 +434,7 @@ function evaluateExactBidForDavid(ctx: BotBidContext): number {
  */
 function evaluateRoughBidBase(ctx: BotBidContext): number {
   const { hand, trumpSuit, handSize, playerCount } = ctx;
+  const w = SHARED_BID_WEIGHTS.rough;
   const opponentsCount = playerCount - 1;
   const roughDealtRatio = Math.min(
     1,
@@ -444,17 +456,21 @@ function evaluateRoughBidBase(ctx: BotBidContext): number {
       .sort((a, b) => b.rank - a.rank);
 
     if (trumpSuit) {
-      if (suitCards.length === 0 && handSize >= 3) sideShortage += 0.9;
-      else if (suitCards.length === 1 && handSize >= 5) sideShortage += 0.5;
+      if (suitCards.length === 0 && handSize >= 3) sideShortage += w.voidShortageWeight;
+      else if (suitCards.length === 1 && handSize >= 5) sideShortage += w.singletonShortageWeight;
     }
 
     for (let idx = 0; idx < suitCards.length; idx++) {
       const card = suitCards[idx];
       const guarded = suitCards.length >= idx + 2;
-      if (card.rank === 14) est += 0.86 * Math.pow(4 / playerCount, 0.45);
-      else if (card.rank === 13) est += (guarded ? 0.56 : 0.3) * strengthBoost * playerScale;
-      else if (card.rank === 12) est += (guarded ? 0.32 : 0.13) * strengthBoost * playerScale;
-      else if (card.rank === 11 && guarded) est += 0.14 * strengthBoost * playerScale;
+      if (card.rank === 14) est += w.sideAce * Math.pow(4 / playerCount, 0.45);
+      else if (card.rank === 13) {
+        est += (guarded ? w.sideGuardedKing : w.sideBareKing) * strengthBoost * playerScale;
+      } else if (card.rank === 12) {
+        est += (guarded ? w.sideGuardedQueen : w.sideBareQueen) * strengthBoost * playerScale;
+      } else if (card.rank === 11 && guarded) {
+        est += w.sideGuardedJack * strengthBoost * playerScale;
+      }
     }
   }
 
@@ -463,15 +479,15 @@ function evaluateRoughBidBase(ctx: BotBidContext): number {
     for (let idx = 0; idx < trumps.length; idx++) {
       const card = trumps[idx];
       let val = 0;
-      if (card.rank === 14) val = 0.98;
-      else if (card.rank === 13) val = 0.84 * Math.min(1.1, strengthBoost) * Math.pow(4 / playerCount, 0.3);
-      else if (card.rank === 12) val = 0.66 * Math.min(1.12, strengthBoost) * Math.pow(4 / playerCount, 0.45);
-      else if (card.rank === 11) val = 0.48 * Math.min(1.14, strengthBoost) * Math.pow(4 / playerCount, 0.55);
-      else if (card.rank >= 9) val = 0.34 * Math.min(1.15, strengthBoost) * playerScale;
-      else val = 0.2 * Math.min(1.15, strengthBoost) * playerScale;
+      if (card.rank === 14) val = w.trumpAce;
+      else if (card.rank === 13) val = w.trumpKing * Math.min(1.1, strengthBoost) * Math.pow(4 / playerCount, 0.3);
+      else if (card.rank === 12) val = w.trumpQueen * Math.min(1.12, strengthBoost) * Math.pow(4 / playerCount, 0.45);
+      else if (card.rank === 11) val = w.trumpJack * Math.min(1.14, strengthBoost) * Math.pow(4 / playerCount, 0.55);
+      else if (card.rank >= 9) val = w.trumpNineTen * Math.min(1.15, strengthBoost) * playerScale;
+      else val = w.trumpLow * Math.min(1.15, strengthBoost) * playerScale;
 
       if (idx >= 2 && trumps.length >= 3) {
-        val = Math.max(val, 0.46 * playerScale);
+        val = Math.max(val, w.trumpLengthFloor * playerScale);
       }
       if (sideShortage > 0.25 && val < 0.65) {
         const bonus = Math.min(0.3, sideShortage * 0.3) * Math.pow(4 / playerCount, 0.4);
@@ -487,14 +503,12 @@ function evaluateRoughBidBase(ctx: BotBidContext): number {
 }
 
 /**
- * Mark's specialized conservative low bidder:
- * - Bids 1 for Ace of trumps, and with Ace + 9 of trumps still only bids 1
- *   (unless only 2 cards were dealt).
- * - Counts solid winners (high trumps, trump length, side Aces, guarded Kings)
- *   conservatively so he reliably bids low without blindly bidding 0 on strong hands.
+ * Conservative honor-certainty evaluator (used by bots configured with `model: 'low-certainty'`).
+ * Respects the 2-card deal rule (Ace + 9 of trumps counts both on a 2-card deal, only 1 otherwise).
  */
-function evaluateMarkLowBid(ctx: BotBidContext): number {
+function evaluateLowCertaintyBid(ctx: BotBidContext): number {
   const { hand, trumpSuit, handSize, playerCount } = ctx;
+  const w = SHARED_BID_WEIGHTS.lowCertainty;
   const playerScale = Math.pow(4 / playerCount, 0.45);
   let certain = 0;
 
@@ -509,33 +523,30 @@ function evaluateMarkLowBid(ctx: BotBidContext): number {
       const card = suitCards[idx];
       if (isTrump) {
         if (card.rank === 14) {
-          certain += 1.0;
+          certain += w.trumpAce;
         } else if (card.rank === 13) {
-          certain += handSize <= 2 ? 0.9 : 0.84 * Math.min(1.05, playerScale);
+          certain += handSize <= 2 ? w.trumpKingTwoCard : w.trumpKing * Math.min(1.05, playerScale);
         } else if (card.rank === 12) {
-          certain += handSize <= 2 ? 0.76 : 0.58 * playerScale;
+          certain += handSize <= 2 ? w.trumpQueenTwoCard : w.trumpQueen * playerScale;
         } else if (card.rank === 11) {
-          certain += handSize <= 2 ? 0.58 : 0.36 * playerScale;
+          certain += handSize <= 2 ? w.trumpJackTwoCard : w.trumpJack * playerScale;
         } else if (handSize <= 2 && card.rank >= 9) {
-          // Explicit rule: with Ace & 9 of trumps on a 2-card deal, Mark can count the 9 too
-          certain += 0.85;
+          certain += w.trumpNinePlusTwoCard;
         } else if (idx >= 3 && suitCards.length >= 4) {
-          // Only counts extra low trumps when holding 4+ trumps
-          certain += 0.32 * playerScale;
+          certain += w.trumpFourthPlusLength * playerScale;
         } else {
-          // On normal hands, Mark refuses to count medium/low trumps like a 9
-          certain += 0.04;
+          certain += w.trumpOtherLow;
         }
       } else {
         const guarded = suitCards.length >= idx + 2;
         if (card.rank === 14) {
-          certain += 0.86 * Math.min(1.05, playerScale);
+          certain += w.sideAce * Math.min(1.05, playerScale);
         } else if (card.rank === 13 && guarded) {
-          certain += 0.48 * playerScale;
+          certain += w.sideGuardedKing * playerScale;
         } else if (card.rank === 13) {
-          certain += 0.22 * playerScale;
+          certain += w.sideBareKing * playerScale;
         } else if (card.rank === 12 && suitCards.length >= idx + 3) {
-          certain += 0.22 * playerScale;
+          certain += w.sideDoubleGuardedQueen * playerScale;
         }
       }
     }
@@ -545,20 +556,22 @@ function evaluateMarkLowBid(ctx: BotBidContext): number {
 }
 
 /**
- * Computes how previous bids in the current round influence a bot's bid:
- * - Duncan reacts whenever previous bids are below or above the expected average.
- * - All other bots react once at least two previous bids are below average expected
- *   (nudging higher) or at least two previous bids are above average expected (nudging lower).
+ * Computes how previous bids in the current round influence a bot's bid,
+ * driven entirely by the bot's `previousBidReaction` configuration row.
  */
 export function calculatePreviousBidAdjustment(
   botId: BotId,
   previousBids: (number | null)[],
   handSize: number,
   playerCount: PlayerCount,
-  baseEstimate: number
+  baseEstimate: number,
+  botConfig?: BotConfig
 ): number {
   const submitted = previousBids.filter((b): b is number => b !== null);
   if (submitted.length === 0 || handSize <= 0) return 0;
+
+  const config = botConfig ?? getBotConfig(botId);
+  const rx = config.previousBidReaction;
 
   const avgExpectedPerPlayer = handSize / playerCount;
   const expectedTotalSoFar = submitted.length * avgExpectedPerPlayer;
@@ -570,34 +583,27 @@ export function calculatePreviousBidAdjustment(
 
   const remainingBidders = Math.max(1, playerCount - submitted.length);
 
-  if (botId === 'duncan') {
-    const rawShift = (deviation / remainingBidders) * 0.52;
-    const cap = Math.min(1.05, Math.max(0.26, handSize * 0.28));
-    let adj = Math.max(-cap, Math.min(cap, rawShift));
-    if (handSize === 1 && baseEstimate <= 0.08 && adj > 0) adj = 0;
-    return adj;
+  let triggerUp = false;
+  let triggerDown = false;
+
+  if (rx.triggerMode === 'any-deviation') {
+    if (submitted.length < rx.minCount) return 0;
+    triggerUp = deviation > 0;
+    triggerDown = deviation < 0;
+  } else {
+    const belowCount = submitted.filter((b) => b < avgExpectedPerPlayer - 1e-6).length;
+    const aboveCount = submitted.filter((b) => b > avgExpectedPerPlayer + 1e-6).length;
+    triggerUp = belowCount >= rx.minCount && deviation > 0;
+    triggerDown = aboveCount >= rx.minCount && deviation < 0;
   }
 
-  const belowCount = submitted.filter((b) => b < avgExpectedPerPlayer - 1e-6).length;
-  const aboveCount = submitted.filter((b) => b > avgExpectedPerPlayer + 1e-6).length;
-
-  const triggerUp = belowCount >= 2 && deviation > 0;
-  const triggerDown = aboveCount >= 2 && deviation < 0;
   if (!triggerUp && !triggerDown) {
     return 0;
   }
 
-  let weight = 0.38;
-  if (botId === 'mark') {
-    weight = triggerDown ? 0.36 : 0.24;
-  } else if (botId === 'craig') {
-    weight = triggerDown ? 0.42 : 0.3;
-  } else if (botId === 'david') {
-    weight = 0.36;
-  }
-
+  const weight = triggerDown ? rx.weightWhenHigh : rx.weightWhenLow;
   const rawShift = (deviation / remainingBidders) * weight;
-  const cap = Math.min(0.85, Math.max(0.24, handSize * 0.24));
+  const cap = Math.min(rx.maxShift, Math.max(rx.minHandCap, handSize * rx.handSizeCapRatio));
   let adj = Math.max(-cap, Math.min(cap, rawShift));
   if (handSize === 1 && baseEstimate <= 0.08 && adj > 0) adj = 0;
   return adj;
@@ -605,79 +611,101 @@ export function calculatePreviousBidAdjustment(
 
 export function choosePersonalityBotBid(ctx: BotBidContext): number {
   const { botId, handSize, playerCount, forbiddenBid, adaptiveBias, previousBids } = ctx;
+  const config = ctx.botConfig ?? getBotConfig(botId);
+  const bidCfg = config.bidding;
 
-  if (botId === 'david') {
-    const exact = evaluateExactBidForDavid(ctx);
-    const prevAdj = calculatePreviousBidAdjustment(botId, previousBids, handSize, playerCount, exact);
-    const adjusted = Math.max(0, Math.min(handSize, exact + prevAdj));
-    return resolveForbiddenBid(adjusted, handSize, forbiddenBid, false);
+  // 1. Evaluate base hand strength using the bot's configured model
+  let base: number;
+  if (bidCfg.model === 'exact') {
+    base = evaluateExactBidForDavid(ctx);
+  } else if (bidCfg.model === 'low-certainty') {
+    base = evaluateLowCertaintyBid(ctx);
+  } else {
+    base = evaluateRoughBidBase(ctx);
   }
 
-  if (botId === 'mark') {
-    const certain = evaluateMarkLowBid(ctx);
-    const prevAdj = calculatePreviousBidAdjustment(botId, previousBids, handSize, playerCount, certain);
-    const lowEst = Math.max(0, Math.min(handSize, Math.floor(certain + 0.16 + prevAdj)));
-    return resolveForbiddenBid(lowEst, handSize, forbiddenBid, true);
-  }
-
-  const base = evaluateRoughBidBase(ctx);
-  const prevAdj = calculatePreviousBidAdjustment(botId, previousBids, handSize, playerCount, base);
-  // Scale personality offsets gently for very short hands (e.g., 2-card deals)
-  const avgTricks = handSize / playerCount;
-  const offsetScale = Math.min(1, Math.max(0.35, avgTricks / 2.2));
-
-  if (botId === 'craig') {
-    // Always bids a bit high, but not ridiculously so, adjusted when 2+ prior bids skew above/below average
-    const trickScale = Math.min(1, Math.max(0.16, avgTricks / 2.2));
-    const optimism = (0.34 + Math.random() * 0.12) * trickScale;
-    const raw = Math.max(0, Math.min(handSize, base + optimism + prevAdj));
-    const upperCap = Math.min(handSize, Math.ceil(base + Math.max(0, prevAdj)) + 1);
-    const capped = Math.min(upperCap, raw);
-    return resolveForbiddenBid(capped, handSize, forbiddenBid, false);
-  }
-
-  if (botId === 'duncan') {
-    // Starts low, adapts across rounds, and reacts to any prior bid deviation in the current round
-    const est = Math.max(
-      0,
-      Math.min(handSize, base + adaptiveBias * offsetScale + prevAdj + (Math.random() - 0.5) * 0.22)
-    );
-    return resolveForbiddenBid(est, handSize, forbiddenBid, adaptiveBias + prevAdj < 0);
-  }
-
-  if (botId === 'derek') {
-    // Bids a little high
-    const est = Math.max(
-      0,
-      Math.min(handSize, base + 0.42 * offsetScale + prevAdj + (Math.random() - 0.5) * 0.18)
-    );
-    return resolveForbiddenBid(est, handSize, forbiddenBid, false);
-  }
-
-  // Dean: bids a little low
-  const est = Math.max(
-    0,
-    Math.min(handSize, base - 0.42 * offsetScale + prevAdj + (Math.random() - 0.5) * 0.18)
+  // 2. Compute previous-bid table influence from the bot's reaction row
+  const prevAdj = calculatePreviousBidAdjustment(
+    botId,
+    previousBids,
+    handSize,
+    playerCount,
+    base,
+    config
   );
-  return resolveForbiddenBid(est, handSize, forbiddenBid, true);
+
+  // 3. Apply personality offsets, adaptive bias, jitter, and caps
+  const avgTricks = handSize / playerCount;
+  let offsetScale = 1;
+  if (bidCfg.offsetScaleMode === 'standard') {
+    offsetScale = Math.min(1, Math.max(0.35, avgTricks / 2.2));
+  } else if (bidCfg.offsetScaleMode === 'tight-short-hands') {
+    offsetScale = Math.min(1, Math.max(0.16, avgTricks / 2.2));
+  }
+
+  const adaptiveContribution = bidCfg.adaptive.enabled ? adaptiveBias * offsetScale : 0;
+  const staticContribution = bidCfg.baseOffset * offsetScale;
+  const jitterContribution =
+    bidCfg.jitter > 0
+      ? (Math.random() - 0.5) *
+        bidCfg.jitter *
+        (bidCfg.offsetScaleMode === 'tight-short-hands' ? offsetScale : 1)
+      : 0;
+
+  let estimate: number;
+  if (bidCfg.model === 'low-certainty') {
+    estimate = Math.floor(
+      base + bidCfg.floorBias + staticContribution + adaptiveContribution + prevAdj + jitterContribution
+    );
+  } else {
+    estimate = base + staticContribution + adaptiveContribution + prevAdj + jitterContribution;
+  }
+
+  estimate = Math.max(0, Math.min(handSize, estimate));
+
+  if (bidCfg.upperCapOverBase !== null) {
+    const upperCap = Math.min(handSize, Math.ceil(base + Math.max(0, prevAdj)) + bidCfg.upperCapOverBase);
+    estimate = Math.min(upperCap, estimate);
+  }
+
+  const preferLower = bidCfg.adaptive.enabled
+    ? adaptiveBias + prevAdj < 0
+    : bidCfg.preferLowerOnDealerTie;
+
+  return resolveForbiddenBid(estimate, handSize, forbiddenBid, preferLower);
 }
 
 /**
- * Updates Duncan's adaptive bidding bias after a completed round.
- * e.g., if Duncan bid 2 and won 4, his bias increases for the next round.
+ * Updates a bot's adaptive bidding bias after a completed round using its table settings.
+ */
+export function updateBotAdaptiveBias(
+  botId: BotId,
+  currentBias: number,
+  bid: number,
+  tricksWon: number,
+  botConfig?: BotConfig
+): number {
+  const config = botConfig ?? getBotConfig(botId);
+  const adaptive = config.bidding.adaptive;
+  if (!adaptive.enabled) return currentBias;
+
+  const diff = tricksWon - bid;
+  if (diff === 0) {
+    return currentBias * adaptive.exactHitDecay;
+  }
+  const next = currentBias + diff * adaptive.stepPerTrickDiff;
+  return Math.max(adaptive.minBias, Math.min(adaptive.maxBias, next));
+}
+
+/**
+ * Backward-compatible alias for updating Duncan's adaptive bias.
  */
 export function updateDuncanBias(
   currentBias: number,
   bid: number,
   tricksWon: number
 ): number {
-  const diff = tricksWon - bid;
-  if (diff === 0) {
-    // Gentle drift slightly toward neutral when accurate
-    return currentBias * 0.85;
-  }
-  const next = currentBias + diff * 0.32;
-  return Math.max(-1.05, Math.min(1.15, next));
+  return updateBotAdaptiveBias('duncan', currentBias, bid, tricksWon);
 }
 
 /**
@@ -856,6 +884,9 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
     return legalCards[0] ?? hand[0];
   }
 
+  const config = ctx.botConfig ?? getBotConfig(botId);
+  const playCfg = config.play;
+
   const mySeat = seats.find((s) => s.seatIndex === seatIndex);
   const bid = mySeat?.bid ?? 0;
   const tricksWon = mySeat?.tricksWon ?? 0;
@@ -863,8 +894,8 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
 
   const needTricks = tricksWon < bid;
   const isBusted = tricksWon > bid || tricksWon + remainingTricks < bid;
-  const useExactMath = botId === 'david';
-  const rememberedVoids = getRememberedVoids(botId, voidEvents);
+  const useExactMath = config.memory.probabilityAccuracy === 'exact';
+  const rememberedVoids = getRememberedVoids(botId, voidEvents, config);
 
   const isLeading = currentTrick.length === 0;
 
@@ -879,17 +910,16 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
       ? legalCards.filter((c) => c.suit === trumpSuit)
       : [];
 
-    // David, Mark, and Craig ONLY lead trumps when no other cards are available
-    const strictNoTrumpLead = botId === 'david' || botId === 'mark' || botId === 'craig';
+    const strictNoTrumpLead = playCfg.trumpLeadStyle === 'only-when-forced';
     const leadPool = strictNoTrumpLead && nonTrumps.length > 0 ? nonTrumps : legalCards;
 
-    // --- DUNCAN's special leading rules ---
-    if (botId === 'duncan') {
+    // --- Tactical trump leading (e.g. Duncan) ---
+    if (playCfg.trumpLeadStyle === 'tactical') {
       // 1) Lead high trump if good chance of winning the trick (and we still need tricks)
       if (needTricks && trumps.length > 0) {
         const bestTrump = [...trumps].sort((a, b) => b.rank - a.rank)[0];
-        const winProb = estimateTrickWinProbability(bestTrump, ctx, rememberedVoids, false);
-        if (winProb >= 0.72) {
+        const winProb = estimateTrickWinProbability(bestTrump, ctx, rememberedVoids, useExactMath);
+        if (winProb >= playCfg.tacticalHighTrumpWinProb) {
           return bestTrump;
         }
       }
@@ -902,12 +932,14 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
         (atTargetOrZero.length > 0 || (needingTricks.length > 0 && trumps.length >= 2))
       ) {
         const lowTrump = [...trumps].sort((a, b) => a.rank - b.rank)[0];
-        if (lowTrump.rank <= 9) {
+        if (lowTrump.rank <= playCfg.tacticalLowTrumpMaxRank) {
           return lowTrump;
         }
       }
+    }
 
-      // 3) Attempt to short-suit himself if holding substantially fewer cards of one non-trump suit
+    // --- Aggressive short-suiting on lead (e.g. Duncan) ---
+    if (playCfg.shortSuitMode === 'aggressive') {
       const shortSuit = findShortSuitTargetForDuncan(hand, trumpSuit);
       if (shortSuit) {
         const shortCards = nonTrumps.filter((c) => c.suit === shortSuit);
@@ -917,18 +949,15 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
       }
     }
 
-    // --- DEREK's spoiler leading when busted ---
-    if (botId === 'derek' && isBusted) {
+    // --- Spoiler leading when busted (e.g. Derek) ---
+    if (playCfg.bustedPlayStyle === 'spoiler' && isBusted) {
       const { atTargetOrZero, needingTricks } = findVulnerableOpponents(seats, seatIndex);
       if (atTargetOrZero.length > 0) {
-        // Force an unwanted trick onto an opponent sitting right on their bid:
-        // lead our lowest card in a suit that target opponent is NOT known to be void in
         const scoredSpoiler = leadPool.map((card) => {
           const targetNotVoid = atTargetOrZero.some(
             (opp) => !(rememberedVoids.get(opp.seatIndex)?.has(card.suit) ?? false)
           );
-          const winProb = estimateTrickWinProbability(card, ctx, rememberedVoids, false);
-          // Prefer low winProb (so we lose the trick to them) + suit they must follow
+          const winProb = estimateTrickWinProbability(card, ctx, rememberedVoids, useExactMath);
           return {
             card,
             score: (targetNotVoid ? 1.0 : 0) + (1 - winProb) * 1.4 - card.rank * 0.02,
@@ -938,36 +967,43 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
         return scoredSpoiler[0].card;
       }
       if (needingTricks.length > 0) {
-        // Steal a trick away from someone who still needs tricks
         const scoredSteal = leadPool.map((card) => ({
           card,
-          score: estimateTrickWinProbability(card, ctx, rememberedVoids, false),
+          score: estimateTrickWinProbability(card, ctx, rememberedVoids, useExactMath),
         }));
         scoredSteal.sort((a, b) => b.score - a.score);
         return scoredSteal[0].card;
       }
     }
 
-    // --- Standard probability-driven leading (exact for David, rough for Mark/Craig/Duncan/Derek/Dean) ---
+    // --- Standard probability-driven leading ---
     const scored = leadPool.map((card) => {
       const winProb = estimateTrickWinProbability(card, ctx, rememberedVoids, useExactMath);
       return { card, winProb };
     });
 
     if (needTricks) {
-      // Pick the card with the highest chance of winning
       scored.sort((a, b) => {
         if (Math.abs(b.winProb - a.winProb) > 0.04) return b.winProb - a.winProb;
         return b.card.rank - a.card.rank;
       });
 
-      // Craig chases his slightly high bid smartly: if he has no strong non-trump winner to cash
-      // and holds trumps, lead a low card from a short non-trump suit to set up a ruffing void
-      // (while still strictly obeying his rule of never leading trumps when other cards exist).
-      if (botId === 'craig' && scored[0].winProb < 0.5 && trumps.length > 0 && nonTrumps.length > 1) {
+      // Ruff-setup lead (e.g. Craig): if no strong non-trump winner and holding trumps,
+      // lead a short non-trump suit to set up a ruffing void without violating trump-lead rules.
+      if (
+        playCfg.shortSuitMode === 'ruff-setup' &&
+        scored[0].winProb < playCfg.ruffSetupMaxLeadWinProb &&
+        trumps.length > 0 &&
+        nonTrumps.length > 1
+      ) {
         const suitGroups = SUIT_ORDER.filter((s) => s !== trumpSuit)
           .map((s) => nonTrumps.filter((c) => c.suit === s).sort((a, b) => a.rank - b.rank))
-          .filter((cards) => cards.length > 0 && cards.length <= 2 && cards[cards.length - 1].rank <= 11);
+          .filter(
+            (cards) =>
+              cards.length > 0 &&
+              cards.length <= 2 &&
+              cards[cards.length - 1].rank <= playCfg.ruffSetupMaxCardRank
+          );
         if (suitGroups.length > 0) {
           suitGroups.sort((a, b) => a.length - b.length || a[0].rank - b[0].rank);
           return suitGroups[0][0];
@@ -976,10 +1012,8 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
 
       return scored[0].card;
     } else {
-      // Want to duck safely: pick the card with the LOWEST chance of accidentally winning
       scored.sort((a, b) => {
         if (Math.abs(a.winProb - b.winProb) > 0.04) return a.winProb - b.winProb;
-        // Prefer shedding lower non-trump cards so we stay safe
         const aTrump = a.card.suit === trumpSuit ? 1 : 0;
         const bTrump = b.card.suit === trumpSuit ? 1 : 0;
         if (aTrump !== bTrump) return aTrump - bTrump;
@@ -1003,8 +1037,8 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
     (c) => !doesCardBeat(c, currentWinningPlay.card, ledSuit, trumpSuit)
   );
 
-  // --- DEREK's spoiler play when busted ---
-  if (botId === 'derek' && isBusted) {
+  // --- Spoiler play when busted (e.g. Derek) ---
+  if (playCfg.bustedPlayStyle === 'spoiler' && isBusted) {
     const winnerSeat = seats.find((s) => s.seatIndex === currentWinningPlay.seatIndex);
     const winnerAlreadyAtBid =
       winnerSeat && winnerSeat.bid !== null && winnerSeat.tricksWon === winnerSeat.bid;
@@ -1014,24 +1048,22 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
       winnerSeat.tricksWon < winnerSeat.bid &&
       winnerSeat.tricksWon + winnerSeat.cardCount >= winnerSeat.bid;
 
-    // If an opponent on their exact bid is currently winning, DO NOT overtake them — let them bust!
     if (winnerAlreadyAtBid && losingCards.length > 0) {
       return [...losingCards].sort((a, b) => b.rank - a.rank)[0];
     }
 
-    // If an opponent who needs this trick is currently winning, try to steal it away!
     if (winnerNeedsTrick && winningCards.length > 0) {
       const scored = winningCards.map((c) => ({
         card: c,
-        winProb: estimateTrickWinProbability(c, ctx, rememberedVoids, false),
+        winProb: estimateTrickWinProbability(c, ctx, rememberedVoids, useExactMath),
       }));
       scored.sort((a, b) => b.winProb - a.winProb);
       return scored[0].card;
     }
   }
 
-  // --- DEAN plays sensibly when busted (avoids griefing, just ducks cleanly) ---
-  if (botId === 'dean' && isBusted && losingCards.length > 0) {
+  // --- Calm sensible ducking when busted (e.g. Dean) ---
+  if (playCfg.bustedPlayStyle === 'sensible-duck' && isBusted && losingCards.length > 0) {
     return [...losingCards].sort((a, b) => {
       const aTrump = a.suit === trumpSuit ? 1 : 0;
       const bTrump = b.suit === trumpSuit ? 1 : 0;
@@ -1042,29 +1074,26 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
 
   if (needTricks) {
     if (winningCards.length > 0) {
-      // Score winning cards by probability of holding up against players still to act
       const scoredWins = winningCards.map((card) => ({
         card,
         winProb: estimateTrickWinProbability(card, ctx, rememberedVoids, useExactMath),
         isTrump: trumpSuit !== null && card.suit === trumpSuit,
       }));
 
-      // Prefer a card with strong win probability while spending the cheapest card that achieves it
       const maxProb = Math.max(...scoredWins.map((s) => s.winProb));
-      const strongEnough = scoredWins.filter((s) => s.winProb >= maxProb - 0.12);
+      const strongEnough = scoredWins.filter(
+        (s) => s.winProb >= maxProb - playCfg.winHoldMargin
+      );
 
       strongEnough.sort((a, b) => {
-        // Save trumps if a non-trump wins with comparable probability
         if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
-        // Spend the lowest winning rank that gets the job done
         return a.card.rank - b.card.rank;
       });
       return strongEnough[0].card;
     }
 
     // Cannot win this trick -> discard!
-    // Duncan tries to short-suit himself when discarding off-suit
-    if (botId === 'duncan' && !canFollowLed) {
+    if (playCfg.shortSuitMode === 'aggressive' && !canFollowLed) {
       const shortSuit = findShortSuitTargetForDuncan(hand, trumpSuit);
       if (shortSuit) {
         const shortDiscards = losingCards.filter((c) => c.suit === shortSuit);
@@ -1074,13 +1103,14 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
       }
     }
 
-    // Craig opens a ruffing void when discarding off-suit if he holds trumps and still needs tricks
-    if (botId === 'craig' && !canFollowLed && trumpSuit) {
+    if (playCfg.shortSuitMode === 'ruff-setup' && !canFollowLed && trumpSuit) {
       const hasTrumps = hand.some((c) => c.suit === trumpSuit);
       if (hasTrumps) {
         const voidable = SUIT_ORDER.filter((s) => s !== trumpSuit)
           .map((s) => losingCards.filter((c) => c.suit === s).sort((a, b) => a.rank - b.rank))
-          .filter((cards) => cards.length === 1 && cards[0].rank <= 11);
+          .filter(
+            (cards) => cards.length === 1 && cards[0].rank <= playCfg.ruffSetupMaxCardRank
+          );
         if (voidable.length > 0) {
           voidable.sort((a, b) => a[0].rank - b[0].rank);
           return voidable[0][0];
@@ -1088,7 +1118,6 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
       }
     }
 
-    // Shed lowest losing non-trump card
     return [...losingCards].sort((a, b) => {
       const aTrump = a.suit === trumpSuit ? 1 : 0;
       const bTrump = b.suit === trumpSuit ? 1 : 0;
@@ -1098,8 +1127,7 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
   } else {
     // Already met bid (or overbid): duck safely!
     if (losingCards.length > 0) {
-      // Duncan still likes to short-suit himself while safely ducking off-suit
-      if (botId === 'duncan' && !canFollowLed) {
+      if (playCfg.shortSuitMode === 'aggressive' && !canFollowLed) {
         const shortSuit = findShortSuitTargetForDuncan(hand, trumpSuit);
         if (shortSuit) {
           const shortDiscards = losingCards.filter((c) => c.suit === shortSuit);
@@ -1109,18 +1137,14 @@ export function choosePersonalityBotCard(ctx: BotPlayContext): Card {
         }
       }
 
-      // Safely dump the highest dangerous card that still loses this trick
       return [...losingCards].sort((a, b) => {
         const aTrump = a.suit === trumpSuit ? 1 : 0;
         const bTrump = b.suit === trumpSuit ? 1 : 0;
-        // Prefer shedding dangerous high non-trumps first, or high losing trumps if safe
         if (bTrump !== aTrump) return bTrump - aTrump;
         return b.rank - a.rank;
       })[0];
     }
 
-    // Forced to beat the current trick: play the card with the LOWEST probability of staying winner
-    // (hoping a player behind us overtakes it!)
     const scoredForced = winningCards.map((card) => ({
       card,
       winProb: estimateTrickWinProbability(card, ctx, rememberedVoids, useExactMath),

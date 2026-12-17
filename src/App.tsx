@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import { BotSimulationLab } from './components/BotSimulationLab.tsx';
 import { GameTable } from './components/GameTable.tsx';
 import { RoomLobby } from './components/RoomLobby.tsx';
 import { TitleMenu } from './components/TitleMenu.tsx';
@@ -31,6 +32,13 @@ function getRoomCodeFromUrl(): string {
   return (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 }
 
+function isSimModeInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  const flag = (params.get('sim') || '').toLowerCase();
+  return flag === '1' || flag === 'true';
+}
+
 export default function App() {
   const sessionIdRef = useRef<string>(getTabSessionId());
   const socketRef = useRef<Socket | null>(null);
@@ -43,6 +51,7 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(() => getSoundMuted());
   const [initialName] = useState<string>(() => getSavedPlayerName());
   const [initialUrlCode] = useState<string>(() => getRoomCodeFromUrl());
+  const [simMode, setSimMode] = useState<boolean>(() => isSimModeInUrl());
 
   const applySnapshot = useCallback((next: RoomSnapshot) => {
     const prev = prevSnapshotRef.current;
@@ -316,6 +325,27 @@ export default function App() {
     }
   }, [snapshot]);
 
+  const handleOpenSimulation = useCallback(() => {
+    setSimMode(true);
+  }, []);
+
+  const handleExitSimulation = useCallback(() => {
+    setSimMode(false);
+    if (typeof window !== 'undefined' && window.location.search.includes('sim=')) {
+      const params = new URLSearchParams(window.location.search);
+      params.delete('sim');
+      const nextQuery = params.toString();
+      const nextUrl = nextQuery
+        ? `${window.location.pathname}?${nextQuery}`
+        : window.location.pathname;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
+
+  if (simMode) {
+    return <BotSimulationLab onExit={handleExitSimulation} />;
+  }
+
   if (!snapshot) {
     return (
       <TitleMenu
@@ -329,6 +359,7 @@ export default function App() {
           handleCreateRoom(name, true, botCount, handSize)
         }
         onJoinRoom={handleJoinRoom}
+        onOpenSimulation={handleOpenSimulation}
       />
     );
   }
