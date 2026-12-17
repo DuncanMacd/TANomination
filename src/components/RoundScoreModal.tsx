@@ -59,14 +59,15 @@ export function RoundScoreModal({
           </div>
         </div>
 
-        {/* Full Match Score Sheet (all completed rounds) */}
-        <div className="mt-4 flex-1 min-h-0 overflow-y-auto border-y border-[#FCFBF7]/12 py-2">
+        {/* Full Match Score Sheet (pinned header, auto-scrolled to latest round) */}
+        <div className="mt-4 flex-1 min-h-0 flex flex-col border-y border-[#FCFBF7]/12">
           <ScoreSheet
             seats={snapshot.seats}
             roundHistory={snapshot.roundHistory}
             mySeatIndex={snapshot.mySeatIndex}
             winnerNames={isGameOver ? snapshot.winnerNames : []}
             highlightLatestRound
+            className="flex-1 min-h-0"
           />
         </div>
 

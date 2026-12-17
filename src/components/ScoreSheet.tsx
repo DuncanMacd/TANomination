@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import {
   SUIT_META,
   type PublicSeat,
@@ -11,6 +12,8 @@ interface ScoreSheetProps {
   mySeatIndex: number;
   winnerNames?: string[];
   highlightLatestRound?: boolean;
+  /** Optional wrapper classes (e.g. flex-1 min-h-0) for vertical scroll sizing */
+  className?: string;
   /** Optional in-progress round row shown in the live scoreboard drawer */
   activeRound?: {
     roundNumber: number;
@@ -24,9 +27,7 @@ function abbreviateName(name: string, maxChars: number): string {
   if (trimmed.length <= maxChars) return trimmed;
   const words = trimmed.split(/\s+/);
   if (words.length >= 2) {
-    // Prefer first name if it fits cleanly
     if (words[0].length <= maxChars) return words[0];
-    // Otherwise combine start of first name + last initial (e.g. "Christopher M" -> "ChrM")
     if (maxChars >= 3) {
       return `${words[0].slice(0, maxChars - 1)}${words[words.length - 1][0]}`;
     }
@@ -142,8 +143,11 @@ export function ScoreSheet({
   mySeatIndex,
   winnerNames = [],
   highlightLatestRound = true,
+  className = '',
   activeRound = null,
 }: ScoreSheetProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
   const playerCount = seats.length;
   const mobileMaxChars = playerCount >= 6 ? 4 : playerCount === 5 ? 5 : 7;
   const desktopMaxChars = playerCount >= 6 ? 8 : 11;
@@ -159,9 +163,20 @@ export function ScoreSheet({
       ? 'min-w-[376px]'
       : 'min-w-full';
 
+  // Automatically scroll to the latest round at the bottom whenever the sheet opens or updates
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [roundHistory.length, activeRound?.roundNumber]);
+
+  const totalBodyRows = roundHistory.length + (activeRound ? 1 : 0);
+
   return (
-    <div className="w-full overflow-x-auto">
-      <table className={`w-full ${tableMinWidthClass} table-fixed border-collapse text-center`}>
+    <div ref={scrollRef} className={`w-full overflow-auto ${className}`}>
+      <table
+        className={`w-full ${tableMinWidthClass} table-fixed border-separate border-spacing-0 text-center`}
+      >
         <colgroup>
           <col className="w-[54px] sm:w-[64px]" />
           {seats.map((seat) => (
@@ -169,16 +184,24 @@ export function ScoreSheet({
           ))}
         </colgroup>
 
+        {/* Single-row sticky header so Deal + Player Names + Bid/Score stay pinned while scrolling */}
         <thead>
-          {/* Player Names Row */}
-          <tr className="border-b border-[#FCFBF7]/25">
+          <tr>
             <th
               scope="col"
-              className="py-2 pr-1.5 text-[10px] sm:text-xs font-medium text-[#8EB09C] text-left border-r-2 border-[#D9A441]/35 align-bottom"
+              className="sticky top-0 z-20 p-0 bg-[#072617] border-b-2 border-[#D9A441]/35 border-r-2 border-r-[#D9A441]/35 align-bottom"
               title="Hands dealt and trump suit"
             >
-              Deal
+              <div className="flex flex-col justify-between h-full">
+                <span className="py-2 pr-1.5 text-[10px] sm:text-xs font-medium text-[#8EB09C] text-left border-b border-[#FCFBF7]/20">
+                  Deal
+                </span>
+                <span className="py-1 pr-1.5 text-[9px] sm:text-[11px] font-normal text-[#729380] text-left">
+                  Trump
+                </span>
+              </div>
             </th>
+
             {seats.map((seat, idx) => {
               const isMe = seat.seatIndex === mySeatIndex;
               const isWinner = winnerNames.includes(seat.name);
@@ -192,62 +215,37 @@ export function ScoreSheet({
                   scope="col"
                   title={`${seat.name}${isMe ? ' (You)' : ''} — Total: ${seat.totalScore} pts`}
                   className={[
-                    'py-2 px-1 align-bottom',
+                    'sticky top-0 z-20 p-0 align-bottom border-b-2 border-[#D9A441]/35',
+                    isMe ? 'bg-[#0C2F1E]' : 'bg-[#072617]',
                     !isLast ? 'border-r border-[#FCFBF7]/30' : '',
-                    isMe ? 'bg-[#FCFBF7]/[0.04]' : '',
                   ].join(' ')}
                 >
-                  <div className="flex flex-col items-center justify-end min-w-0">
-                    <span
-                      className={[
-                        'block w-full truncate font-semibold leading-tight',
-                        compactMode ? 'text-[11px] sm:text-sm' : 'text-xs sm:text-sm',
-                        isWinner
-                          ? 'text-[#E5C277]'
-                          : isMe
-                          ? 'text-[#E5C277]'
-                          : 'text-[#FCFBF7]',
-                      ].join(' ')}
-                    >
-                      <span className="sm:hidden">{shortMobile}</span>
-                      <span className="hidden sm:inline">{shortDesktop}</span>
-                    </span>
-                  </div>
-                </th>
-              );
-            })}
-          </tr>
+                  <div className="flex flex-col">
+                    {/* Player Name */}
+                    <div className="py-2 px-1 border-b border-[#FCFBF7]/20 min-w-0">
+                      <span
+                        className={[
+                          'block w-full truncate font-semibold leading-tight',
+                          compactMode ? 'text-[11px] sm:text-sm' : 'text-xs sm:text-sm',
+                          isWinner || isMe ? 'text-[#E5C277]' : 'text-[#FCFBF7]',
+                        ].join(' ')}
+                      >
+                        <span className="sm:hidden">{shortMobile}</span>
+                        <span className="hidden sm:inline">{shortDesktop}</span>
+                      </span>
+                    </div>
 
-          {/* Sub-column Split Header: Bid | Score */}
-          <tr className="border-b-2 border-[#D9A441]/35 text-[9px] sm:text-[11px] text-[#8EB09C]">
-            <th
-              scope="col"
-              className="py-1 pr-1 text-left font-normal border-r-2 border-[#D9A441]/35"
-            >
-              <span className="sr-only">Round cards</span>
-            </th>
-            {seats.map((seat, idx) => {
-              const isMe = seat.seatIndex === mySeatIndex;
-              const isLast = idx === seats.length - 1;
-              return (
-                <th
-                  key={seat.seatIndex}
-                  scope="col"
-                  className={[
-                    'p-0 font-normal',
-                    !isLast ? 'border-r border-[#FCFBF7]/30' : '',
-                    isMe ? 'bg-[#FCFBF7]/[0.04]' : '',
-                  ].join(' ')}
-                >
-                  <div className="grid grid-cols-[34%_66%] items-center">
-                    <span className="py-1 border-r border-[#FCFBF7]/15">
-                      <span className="sm:hidden">B</span>
-                      <span className="hidden sm:inline">Bid</span>
-                    </span>
-                    <span className="py-1">
-                      <span className="sm:hidden">Tot</span>
-                      <span className="hidden sm:inline">Score</span>
-                    </span>
+                    {/* Split Sub-header: Bid | Score */}
+                    <div className="grid grid-cols-[34%_66%] items-center text-[9px] sm:text-[11px] font-normal text-[#8EB09C]">
+                      <span className="py-1 border-r border-[#FCFBF7]/15">
+                        <span className="sm:hidden">B</span>
+                        <span className="hidden sm:inline">Bid</span>
+                      </span>
+                      <span className="py-1">
+                        <span className="sm:hidden">Tot</span>
+                        <span className="hidden sm:inline">Score</span>
+                      </span>
+                    </div>
                   </div>
                 </th>
               );
@@ -255,12 +253,14 @@ export function ScoreSheet({
           </tr>
         </thead>
 
-        <tbody className="divide-y divide-[#FCFBF7]/12">
-          {roundHistory.map((hist) => {
+        <tbody>
+          {roundHistory.map((hist, rowIndex) => {
             const isLatest =
               highlightLatestRound && hist.roundNumber === latestRoundNumber;
+            const isLastRow = rowIndex === totalBodyRows - 1;
             const trumpMeta = hist.trumpSuit ? SUIT_META[hist.trumpSuit] : null;
             const rowBySeat = new Map(hist.rows.map((r) => [r.seatIndex, r]));
+            const rowBottomBorder = !isLastRow ? 'border-b border-[#FCFBF7]/12' : '';
 
             return (
               <tr
@@ -269,7 +269,7 @@ export function ScoreSheet({
               >
                 {/* Left column: Number of hands dealt + Trump suit graphic */}
                 <td
-                  className="py-1.5 sm:py-2 pr-1.5 border-r-2 border-[#D9A441]/35 whitespace-nowrap"
+                  className={`py-1.5 sm:py-2 pr-1.5 border-r-2 border-[#D9A441]/35 whitespace-nowrap ${rowBottomBorder}`}
                   title={`Round ${hist.roundNumber}: ${hist.handSize} ${
                     hist.handSize === 1 ? 'card' : 'cards'
                   } dealt · ${trumpMeta ? `${trumpMeta.label} trumps` : 'No Trump'} · Dealer: ${
@@ -301,11 +301,12 @@ export function ScoreSheet({
                         key={seat.seatIndex}
                         className={[
                           'p-0',
+                          rowBottomBorder,
                           !isLast ? 'border-r border-[#FCFBF7]/30' : '',
                           isMe ? 'bg-[#FCFBF7]/[0.04]' : '',
                         ].join(' ')}
                       >
-                        <div className="grid grid-cols-[34%_66%] items-center min-h-[34px] sm:min-h-[38px]">
+                        <div className="grid grid-cols-[34%_66%] items-center min-h-[36px] sm:min-h-[40px]">
                           <span className="border-r border-[#FCFBF7]/15 text-[#729380]">—</span>
                           <span className="text-[#729380]">—</span>
                         </div>
@@ -323,11 +324,12 @@ export function ScoreSheet({
                       }`}
                       className={[
                         'p-0',
+                        rowBottomBorder,
                         !isLast ? 'border-r border-[#FCFBF7]/30' : '',
                         isMe ? 'bg-[#FCFBF7]/[0.04]' : '',
                       ].join(' ')}
                     >
-                      <div className="grid grid-cols-[34%_66%] items-stretch min-h-[34px] sm:min-h-[38px]">
+                      <div className="grid grid-cols-[34%_66%] items-stretch min-h-[36px] sm:min-h-[40px]">
                         {/* Left sub-column: Bid */}
                         <div
                           className={[
@@ -340,12 +342,7 @@ export function ScoreSheet({
                         </div>
 
                         {/* Right sub-column: Running Total (circled if player went up) */}
-                        <div
-                          className={[
-                            'flex items-center justify-center px-0.5',
-                            compactMode ? 'text-xs sm:text-sm' : 'text-xs sm:text-sm',
-                          ].join(' ')}
-                        >
+                        <div className="flex items-center justify-center px-0.5 text-xs sm:text-sm">
                           {row.madeBid ? (
                             <CircledScore value={row.totalScore} isLatest={isLatest} />
                           ) : (
@@ -375,7 +372,9 @@ export function ScoreSheet({
                 title={`Current round: ${activeRound.handSize} ${
                   activeRound.handSize === 1 ? 'card' : 'cards'
                 } dealt · ${
-                  activeRound.trumpSuit ? `${SUIT_META[activeRound.trumpSuit].label} trumps` : 'No Trump'
+                  activeRound.trumpSuit
+                    ? `${SUIT_META[activeRound.trumpSuit].label} trumps`
+                    : 'No Trump'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1 pr-0.5">
@@ -397,7 +396,7 @@ export function ScoreSheet({
                       isMe ? 'bg-[#FCFBF7]/[0.04]' : '',
                     ].join(' ')}
                   >
-                    <div className="grid grid-cols-[34%_66%] items-stretch min-h-[34px] sm:min-h-[38px]">
+                    <div className="grid grid-cols-[34%_66%] items-stretch min-h-[36px] sm:min-h-[40px]">
                       <div className="flex items-center justify-center border-r border-[#FCFBF7]/15 font-mono-tabular text-[11px] sm:text-xs text-[#E5C277]">
                         {seat.bid !== null ? seat.bid : '—'}
                       </div>

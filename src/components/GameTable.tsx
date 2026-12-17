@@ -595,10 +595,10 @@ export function GameTable({
           onClick={() => setShowScoreDrawer(false)}
         >
           <div
-            className="w-full max-w-lg h-full bg-[#072617] border-l border-[#D9A441]/25 p-4 sm:p-6 overflow-y-auto shadow-2xl"
+            className="w-full max-w-lg h-full bg-[#072617] border-l border-[#D9A441]/25 p-4 sm:p-6 flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#FCFBF7]/12">
+            <div className="shrink-0 flex items-center justify-between gap-4 pb-4 border-b border-[#FCFBF7]/12">
               <div>
                 <h2 className="font-display text-xl font-semibold text-[#FCFBF7]">
                   Score Sheet
@@ -618,7 +618,7 @@ export function GameTable({
               </button>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-4 flex-1 min-h-0 flex flex-col">
               <ScoreSheet
                 seats={snapshot.seats}
                 roundHistory={snapshot.roundHistory}
@@ -627,6 +627,7 @@ export function GameTable({
                 highlightLatestRound={
                   snapshot.phase === 'ROUND_SUMMARY' || snapshot.phase === 'GAME_OVER'
                 }
+                className="flex-1 min-h-0"
                 activeRound={
                   snapshot.phase === 'BIDDING' ||
                   snapshot.phase === 'PLAYING' ||
@@ -641,7 +642,7 @@ export function GameTable({
               />
             </div>
 
-            <div className="mt-5 pt-4 border-t border-[#FCFBF7]/12 text-xs text-[#9EC0AD] space-y-1.5 leading-relaxed">
+            <div className="shrink-0 mt-5 pt-4 border-t border-[#FCFBF7]/12 text-xs text-[#9EC0AD] space-y-1.5 leading-relaxed">
               <p className="font-semibold text-[#FCFBF7]">Scoring &amp; Play Rules</p>
               <p>Circled scores show rounds where a player made their exact bid (10 + tricks).</p>
               <p>Missed bids score only tricks won. Follow suit if able, otherwise trump or discard.</p>
