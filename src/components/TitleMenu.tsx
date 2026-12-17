@@ -86,8 +86,20 @@ export function TitleMenu({
             </div>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-[#FCFBF7] [text-wrap:balance]">
-            Emerald Trick
+          <h1
+            aria-label="TA Nomination"
+            className="font-display text-5xl sm:text-6xl lg:text-[4.25rem] font-semibold tracking-tight text-[#FCFBF7] leading-none pt-3"
+          >
+            <span className="relative inline-block">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-[0.36em] -left-[0.18em] -rotate-[14deg] font-display text-[0.45em] font-bold tracking-[0.06em] text-[#E5C277] drop-shadow-[0_2px_8px_rgba(3,20,12,0.92)] select-none"
+              >
+                TA
+              </span>
+              N
+            </span>
+            omination
           </h1>
 
           <p className="mt-3 text-base sm:text-lg text-[#D5E3DB] max-w-md leading-relaxed">

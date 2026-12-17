@@ -105,7 +105,7 @@ export function RoomLobby({
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4 border-b border-[#FCFBF7]/10">
         <div className="flex items-baseline gap-3 min-w-0">
           <span className="font-display text-xl sm:text-2xl font-semibold text-[#FCFBF7] whitespace-nowrap shrink-0">
-            Emerald Trick
+            <span className="text-[#E5C277] mr-1">TA</span>Nomination
           </span>
           <span className="hidden sm:inline text-sm text-[#9EC0AD] truncate">
             Table Lobby · Room {snapshot.roomCode}
