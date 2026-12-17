@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+:root {
+  --table-felt: #0b462b;
+  --table-felt-deep: #062a19;
+  --table-wood: #3b2114;
+  --card-ivory: #fcfbf7;
+  --card-border: #dcd4c3;
+  --suit-black: #181b20;
+  --suit-red: #c81e2b;
+  --accent-gold: #d9a441;
+  --accent-valid: #10b981;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: none;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--table-felt-deep);
+  color: #f6f2e9;
+}
+
+.font-display {
+  font-family: 'Fraunces', Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.felt-surface {
+  background-color: var(--table-felt);
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(20, 108, 67, 0.36) 0%, rgba(6, 42, 25, 0.84) 100%),
+    url('/src/assets/images/table_emerald_felt_1797287362482.jpg');
+  background-size: cover;
+  background-position: center;
+}
+
+.card-back-fallback {
+  background-color: #0b462b;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(217, 164, 65, 0.16) 0px,
+      rgba(217, 164, 65, 0.16) 1px,
+      transparent 1px,
+      transparent 9px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(217, 164, 65, 0.16) 0px,
+      rgba(217, 164, 65, 0.16) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+}
+
+@keyframes card-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  45% {
+    transform: translate3d(6px, 0, 0);
+  }
+  70% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  88% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+.animate-card-shake {
+  animation: card-shake 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-shake {
+    animation: none;
+  }
+}

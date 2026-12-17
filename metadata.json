@@ -1,0 +1,6 @@
+{
+  "name": "Emerald Trick",
+  "description": "A real-time multiplayer trick-taking card game for 3 to 6 players with turned trumps, clockwise bidding, contract scoring, AI bots, and touch drag-and-drop play.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
