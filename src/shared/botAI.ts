@@ -512,12 +512,25 @@ function evaluateLowCertaintyBid(ctx: BotBidContext): number {
   const playerScale = Math.pow(4 / playerCount, 0.45);
   let certain = 0;
 
+  const trumpCount = trumpSuit
+    ? hand.filter((c) => c.suit === trumpSuit).length
+    : 0;
+  let shortageCredit = 0;
+
   for (const suit of SUIT_ORDER) {
     const suitCards = hand
       .filter((c) => c.suit === suit)
       .sort((a, b) => b.rank - a.rank);
 
     const isTrump = trumpSuit !== null && suit === trumpSuit;
+
+    if (!isTrump && trumpSuit !== null && handSize >= 4 && trumpCount >= 2) {
+      if (suitCards.length === 0) {
+        shortageCredit += w.voidShortageWeight;
+      } else if (suitCards.length === 1) {
+        shortageCredit += w.singletonShortageWeight;
+      }
+    }
 
     for (let idx = 0; idx < suitCards.length; idx++) {
       const card = suitCards[idx];
@@ -550,6 +563,11 @@ function evaluateLowCertaintyBid(ctx: BotBidContext): number {
         }
       }
     }
+  }
+
+  if (shortageCredit > 0 && trumpCount >= 2) {
+    const maxRuffs = Math.max(0, trumpCount - 1);
+    certain += Math.min(maxRuffs, shortageCredit * playerScale);
   }
 
   return Math.max(0, certain);
